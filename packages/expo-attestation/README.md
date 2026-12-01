@@ -10,7 +10,7 @@ Expo implementation, built on `@expo/app-integrity`.
 ## Installation
 
 ```sh
-yarn add @bifold/expo-attestation @expo/app-integrity expo-crypto react-native-uuid
+yarn add @bifold/expo-attestation @expo/app-integrity expo-crypto
 ```
 
 The peer dependencies are the native modules this package calls; installing it does not
