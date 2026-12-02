@@ -7,8 +7,7 @@ import {
   isSupported as isAppAttestSupported,
   isHardwareAttestationSupportedAsync,
 } from '@expo/app-integrity'
-import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto'
-import uuid from 'react-native-uuid'
+import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto'
 
 /**
  * Mirrors AttestationProvider / AttestationResult from @bifold/core. Declared
@@ -54,7 +53,7 @@ export const expoAttestationProvider: AttestationProvider = {
     }
 
     if (Platform.OS === 'android') {
-      const keyId = uuid.v4().toString()
+      const keyId = randomUUID()
       // Keep the challenge under the 128 byte limit and consistent with iOS,
       // where the OS hashes it for us.
       const boundChallenge = await digestStringAsync(CryptoDigestAlgorithm.SHA256, challenge)

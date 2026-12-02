@@ -25,7 +25,7 @@ import { NotificationEventType, useOpenId4VciNotifications } from '../notificati
 import { temporaryMetaVanillaObject } from '../metadata'
 import { useAcceptReplacement } from '../hooks/useAcceptReplacement'
 import { useDeclineReplacement } from '../hooks/useDeclineReplacement'
-import uuid from 'react-native-uuid'
+import { randomUUID } from 'expo-crypto'
 
 type OpenIDCredentialDetailsProps = StackScreenProps<DeliveryStackParams, Screens.OpenIDCredentialOffer>
 
@@ -102,7 +102,7 @@ const OpenIDCredentialOffer: React.FC<OpenIDCredentialDetailsProps> = ({ navigat
         await sendOpenId4VciNotification({
           accessToken: temporaryMetaVanillaObject.tokenResponse?.accessToken,
           notificationEvent: notificationEventType,
-          notificationId: uuid.v4().toString(),
+          notificationId: randomUUID(),
           notificationMetadata: {
             originalDraftVersion: 'V1' as any,
             credentialIssuer: temporaryMetaVanillaObject.notificationMetadata?.credentialIssuer,
