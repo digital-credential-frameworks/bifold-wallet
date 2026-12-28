@@ -11,17 +11,13 @@ import {
   AnonCredsRequestedPredicateMatch,
   getCredentialsForAnonCredsProofRequest,
 } from '@credo-ts/anoncreds'
-import { parseDid } from '@credo-ts/core'
 import { useConnectionById } from '@bifold/react-hooks'
 import {
   DidCommBasicMessageRecord,
-  DidCommConnectionRecord,
   DidCommCredentialExchangeRecord,
   DidCommCredentialState,
-  DidCommHandshakeProtocol,
   DidCommProofExchangeRecord,
   DidCommProofState,
-  DidCommOutOfBandRecord,
   DidCommCredentialPreviewAttribute,
   DidCommOutOfBandRole,
   DidCommBasicMessageRole,
@@ -56,6 +52,7 @@ import {
 } from './anonCredsProofRequestMapper'
 import { fallbackDefaultCredentialNameValue, defaultCredDefTag } from './cred-def'
 import { getEffectiveCredentialName } from './credential'
+import { connectFromInvitation } from './invitations'
 import { isOpenIdCredentialOffer, isOpenIdPresentationRequest } from './parsers'
 import { isMediatorInvitation } from './mediatorhelpers'
 import { TFunction } from 'i18next'
@@ -274,18 +271,7 @@ export const getAttributeFormats = (bundle: any): Record<string, string | undefi
   }, {})
 }
 
-export function getConnectionName(
-  connection: DidCommConnectionRecord | undefined,
-  alternateContactNames: Record<string, string>
-): string {
-  return (
-    (connection?.id && alternateContactNames[connection?.id]) ||
-    connection?.theirLabel ||
-    connection?.alias ||
-    connection?.id ||
-    ''
-  )
-}
+export { getConnectionName, removeConnection, shortenDid } from './contacts'
 
 export function useCredentialConnectionLabel(
   credential?: DidCommCredentialExchangeRecord,
@@ -854,7 +840,6 @@ export const retrieveCredentialsForProof = async (
     const format = await didcomm.proofs.getFormatData(proof.id)
     const hasPresentationExchange = format.request?.presentationExchange !== undefined
     const hasAnonCreds = format.request?.anoncreds !== undefined
-    const hasIndy = format.request?.indy !== undefined
 
     // Will fail if credential not in state 'request-received'
     const credentialsAsPromise = didcomm.proofs.getCredentialsForRequest({
@@ -862,17 +847,6 @@ export const retrieveCredentialsForProof = async (
       proofFormats: {
         // FIXME: Credo will try to use the format, even if the value is undefined (but the key is present)
         // We should ignore the key, if the value is undefined. For now this is a workaround.
-        ...(hasIndy
-          ? {
-              indy: {
-                // Setting `filterByNonRevocationRequirements` to `false` returns all
-                // credentials even if they are revokable (and revoked). We need this to
-                // be able to show why a proof cannot be satisfied. Otherwise we can only
-                // show failure.
-                filterByNonRevocationRequirements: true,
-              },
-            }
-          : {}),
         ...(hasAnonCreds
           ? {
               anoncreds: {
@@ -894,17 +868,6 @@ export const retrieveCredentialsForProof = async (
       proofFormats: {
         // FIXME: Credo will try to use the format, even if the value is undefined (but the key is present)
         // We should ignore the key, if the value is undefined. For now this is a workaround.
-        ...(hasIndy
-          ? {
-              indy: {
-                // Setting `filterByNonRevocationRequirements` to `false` returns all
-                // credentials even if they are revokable (and revoked). We need this to
-                // be able to show why a proof cannot be satisfied. Otherwise we can only
-                // show failure.
-                filterByNonRevocationRequirements: false,
-              },
-            }
-          : {}),
         ...(hasAnonCreds
           ? {
               anoncreds: {
@@ -927,7 +890,7 @@ export const retrieveCredentialsForProof = async (
 
     // In the case where there are only revoked credentials to satisfy a proof,
     // include them for errors on the proof screen, otherwise leave them out
-    const addRevokedCredsIfNeeded = (proofFormat: 'indy' | 'anoncreds', proofItem: 'attributes' | 'predicates') => {
+    const addRevokedCredsIfNeeded = (proofFormat: 'anoncreds', proofItem: 'attributes' | 'predicates') => {
       if (credentials.proofFormats[proofFormat] && credentialsWithRevoked.proofFormats[proofFormat]) {
         Object.keys(credentials.proofFormats[proofFormat]?.[proofItem] ?? {}).forEach((key) => {
           if (
@@ -942,10 +905,8 @@ export const retrieveCredentialsForProof = async (
       }
     }
 
-    for (const proofFormat of ['indy', 'anoncreds']) {
-      for (const proofItem of ['attributes', 'predicates']) {
-        addRevokedCredsIfNeeded(proofFormat as 'indy' | 'anoncreds', proofItem as 'attributes' | 'predicates')
-      }
+    for (const proofItem of ['attributes', 'predicates'] as const) {
+      addRevokedCredsIfNeeded('anoncreds', proofItem)
     }
 
     if (!credentials) {
@@ -1002,8 +963,8 @@ export const retrieveCredentialsForProof = async (
       }
     }
 
-    const proofRequest = format.request?.anoncreds ?? format.request?.indy
-    const proofFormat = credentials.proofFormats.anoncreds ?? credentials.proofFormats.indy
+    const proofRequest = format.request?.anoncreds
+    const proofFormat = credentials.proofFormats.anoncreds
 
     const attributes = await processProofAttributes(
       t,
@@ -1105,55 +1066,12 @@ export const removeExistingInvitationsById = async (
   }
 }
 
-/**
- * Get a oob record and connection record from a URI using built-in Credo methods
- * @param uri a URI that is either a redirect URL or contains a base64 encoded connection invite in query params
- * @param agent an Agent instance
- * @param implicitInvitations a boolean to determine if implicit invitation behavior should be used
- * @param reuseConnection a boolean to determine if connection reuse should be allowed
- * @returns an object containing an OOB record and, if not connectionless, a connection record
- */
-export const connectFromInvitation = async (
-  uri: string,
-  agent: BifoldAgent | undefined,
-  implicitInvitations: boolean = false,
-  reuseConnection: boolean = false
-): Promise<DidCommOutOfBandRecord> => {
-  const invitation = await agent?.modules.didcomm.oob.parseInvitation(uri)
-
-  if (!invitation) {
-    throw new Error('Could not parse invitation from URL')
-  }
-
-  if (implicitInvitations) {
-    try {
-      if (invitation.getDidServices().length > 0) {
-        const did = parseDid(invitation.getDidServices()[0])
-        const record = await agent?.modules.didcomm.oob.receiveImplicitInvitation({
-          did: did.did,
-          label: invitation.label ?? '',
-          handshakeProtocols: invitation.handshakeProtocols as DidCommHandshakeProtocol[] | undefined,
-        })
-
-        return record?.outOfBandRecord as DidCommOutOfBandRecord
-      }
-    } catch {
-      // don't throw an error, will try to connect again below
-    }
-  }
-
-  const record = await agent?.modules.didcomm.oob.receiveInvitation(invitation, {
-    reuseConnection,
-    label: 'didcomm-oob-invitation',
-  })
-  return record?.outOfBandRecord as DidCommOutOfBandRecord
-}
+export { connectFromInvitation } from './invitations'
 
 const processBetaUrlIfRequired = (uri: string): string => {
   let aUrl = uri
 
-  // _oob is a beta query param, not supported by Credo.
-  aUrl = uri.replace('_oob', 'oob')
+  // `_oob` needs no rewrite: it's the query parameter of out-of-band 2.0 invitations, and Credo reads it.
 
   // _url is a beta query param, not supported by Credo.
   if (uri.includes('_url')) {
@@ -1242,7 +1160,9 @@ export const connectFromScanOrDeepLink = async (
  */
 export const createConnectionInvitation = async (agent: BifoldAgent | undefined, goalCode?: string) => {
   const didcomm = (agent as any)?.modules?.didcomm ?? (agent as any)
-  const record = await didcomm?.oob?.createInvitation?.({ goalCode })
+  // The wallet's own invitations stay DIDComm v1, which every peer can read. With DIDComm v2 enabled Credo
+  // would otherwise create an out-of-band 2.0 invitation.
+  const record = await didcomm?.oob?.createInvitation?.({ goalCode, didCommVersion: 'v1' })
   if (!record) {
     throw new Error('Could not create new invitation')
   }

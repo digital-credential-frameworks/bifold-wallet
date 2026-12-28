@@ -11,6 +11,11 @@ import { DispatchAction } from '../contexts/reducers/store'
 import { useStore } from '../contexts/store'
 import { WalletSecret } from '../types/security'
 import { createLinkSecretIfRequired, getAgentModules } from '../utils/agent'
+import {
+  isDidCommV2Invitation,
+  mediatorWithoutDidCommV2,
+  replaceDidCommV2DefaultMediator,
+} from '../utils/mediatorhelpers'
 import { migrateToAskar } from '../utils/migration'
 
 export type AgentSetupReturnType = {
@@ -23,13 +28,14 @@ const useBifoldAgentSetup = (): AgentSetupReturnType => {
   const [agent, setAgent] = useState<Agent | null>(null)
   const agentInstanceRef = useRef<Agent | null>(null)
   const [store, dispatch] = useStore()
-  const [cacheSchemas, cacheCredDefs, logger, indyLedgers, bridge] = useServices([
+  const [cacheSchemas, cacheCredDefs, logger, indyLedgers, bridge, , config] = useServices([
     TOKENS.CACHE_SCHEMAS,
     TOKENS.CACHE_CRED_DEFS,
     TOKENS.UTIL_LOGGER,
     TOKENS.UTIL_LEDGERS,
     TOKENS.UTIL_AGENT_BRIDGE,
     TOKENS.UTIL_REFRESH_ORCHESTRATOR,
+    TOKENS.CONFIG,
   ])
 
   const restartExistingAgent = useCallback(
@@ -48,6 +54,10 @@ const useBifoldAgentSetup = (): AgentSetupReturnType => {
     [logger]
   )
 
+  // The developer setting wins over the app's config. Read when the agent is created, so a change
+  // applies at the next app start.
+  const enableDidCommV2 = store.preferences.enableDidCommV2 ?? config.enableDidCommV2 ?? false
+
   const createNewAgent = useCallback(
     async (walletSecret: WalletSecret, mediatorUrl: string): Promise<Agent> => {
       const newAgent = new Agent({
@@ -60,6 +70,7 @@ const useBifoldAgentSetup = (): AgentSetupReturnType => {
           walletSecret,
           indyNetworks: indyLedgers,
           mediatorInvitationUrl: mediatorUrl,
+          enableDidCommV2,
           txnCache: {
             capacity: 1000,
             expiryOffsetMs: 1000 * 60 * 60 * 24 * 7,
@@ -75,7 +86,7 @@ const useBifoldAgentSetup = (): AgentSetupReturnType => {
 
       return newAgent
     },
-    [logger, indyLedgers]
+    [logger, indyLedgers, enableDidCommV2]
   )
 
   const migrateIfRequired = useCallback(
@@ -96,13 +107,13 @@ const useBifoldAgentSetup = (): AgentSetupReturnType => {
     async (newAgent: Agent) => {
       const poolService: IndyVdrPoolService = newAgent.dependencyManager.resolve(IndyVdrPoolService) // Maybe should resolve differently
       cacheCredDefs.forEach(async ({ did, id }) => {
-        const pool = await poolService.getPoolForDid(newAgent.context, did)
+        const pool = poolService.getPoolForDid(did)
         const credDefRequest = new GetCredentialDefinitionRequest({ credentialDefinitionId: id })
         await pool.pool.submitRequest(credDefRequest)
       })
 
       cacheSchemas.forEach(async ({ did, id }) => {
-        const pool = await poolService.getPoolForDid(newAgent.context, did)
+        const pool = poolService.getPoolForDid(did)
         const schemaRequest = new GetSchemaRequest({ schemaId: id })
         await pool.pool.submitRequest(schemaRequest)
       })
@@ -112,7 +123,13 @@ const useBifoldAgentSetup = (): AgentSetupReturnType => {
 
   const initializeAgent = useCallback(
     async (walletSecret: WalletSecret): Promise<void> => {
-      const mediatorUrl = store.preferences.selectedMediator
+      // With DIDComm v2 off, a v2 mediator (Coordinate Mediation 2.0) cannot be reached: use one of the wallet's
+      // other mediators, or none.
+      const fallbackMediatorUrl = enableDidCommV2 ? '' : mediatorWithoutDidCommV2(store.preferences.availableMediators)
+      const mediatorUrl =
+        !enableDidCommV2 && isDidCommV2Invitation(store.preferences.selectedMediator)
+          ? fallbackMediatorUrl
+          : store.preferences.selectedMediator
       logger.info('Checking for existing agent...')
       if (agentInstanceRef.current) {
         const restartedAgent = await restartExistingAgent(agentInstanceRef.current)
@@ -142,6 +159,12 @@ const useBifoldAgentSetup = (): AgentSetupReturnType => {
         throw e
       }
 
+      // The selected mediator is left as it is (not saved): this runs at every start, and a change to the selection
+      // would set the agent up again. The selection applies again when DIDComm v2 is turned back on.
+      if (!enableDidCommV2 && (await replaceDidCommV2DefaultMediator(newAgent, fallbackMediatorUrl))) {
+        logger.info(`Replaced the DIDComm v2 default mediator with '${fallbackMediatorUrl}'`)
+      }
+
       logger.info('Creating link secret if required...')
       await createLinkSecretIfRequired(newAgent)
 
@@ -160,6 +183,8 @@ const useBifoldAgentSetup = (): AgentSetupReturnType => {
       migrateIfRequired,
       warmUpCache,
       store.preferences.selectedMediator,
+      store.preferences.availableMediators,
+      enableDidCommV2,
       bridge,
     ]
   )
