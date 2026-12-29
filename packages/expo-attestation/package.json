@@ -23,8 +23,7 @@
   "peerDependencies": {
     "@expo/app-integrity": "~57.0.1",
     "expo-crypto": "~57.0.1",
-    "react-native": "*",
-    "react-native-uuid": "~2.0.4"
+    "react-native": "*"
   },
   "devDependencies": {
     "@expo/app-integrity": "~57.0.1",
@@ -33,7 +32,6 @@
     "react": "19.2.3",
     "react-native": "0.86.3",
     "react-native-builder-bob": "~0.40.13",
-    "react-native-uuid": "~2.0.4",
     "rimraf": "~5.0.10",
     "typescript": "~5.9.2"
   },

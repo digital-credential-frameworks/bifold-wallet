@@ -8,7 +8,7 @@ import Keychain, {
   type SetOptions,
   type GetOptions,
 } from 'react-native-keychain'
-import uuid from 'react-native-uuid'
+import { randomUUID } from 'expo-crypto'
 
 import { walletId, KeychainServices } from '../constants'
 import { WalletSecret } from '../types/security'
@@ -54,7 +54,7 @@ export const secretForPIN = async (
   hashAlgorithm: (PIN: string, salt: string) => Promise<string>,
   salt?: string
 ): Promise<WalletSecret> => {
-  const mySalt = salt ?? uuid.v4().toString()
+  const mySalt = salt ?? randomUUID()
   const myKey = await hashAlgorithm(PIN, mySalt)
   const secret: WalletSecret = {
     id: walletId,
