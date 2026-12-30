@@ -9,7 +9,7 @@ on:
 
 jobs:
   lint:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     name: Linting and formatter
     steps:
       - name: Checkout aries-mobile-agent-react-native
@@ -39,7 +39,7 @@ jobs:
           yarn lint
 
   test:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     name: Testing
     steps:
       - name: Checkout aries-mobile-agent-react-native

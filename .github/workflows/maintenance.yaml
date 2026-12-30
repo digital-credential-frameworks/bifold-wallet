@@ -7,7 +7,7 @@ on:
 jobs:
   prune:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     permissions:
       # contents: write # only for delete-branch option
       issues: write
